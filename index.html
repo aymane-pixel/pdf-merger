@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+</head>
+<body style="margin:0">
+<title>PDFusion</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;800&display=swap">
+<meta name="claude:search" content="Outil gratuit pour fusionner des PDF et des photos en un seul fichier PDF, sur téléphone ou ordinateur. On ajoute des fichiers, on les met dans l'ordre, puis on enregistre le résultat.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Barre en haut, grand titre, zone de dépôt jaune, atouts en dessous */
+:root{--bg:#fff;--fg:#1a1c20;--muted:#5a606b;--line:#dfe2e8;--zone:#ffb600;--zone2:#e8a700;--err:#b3261e;color-scheme:light}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 "Source Sans 3",system-ui,sans-serif}
+header{border-bottom:1px solid var(--line);padding-block:12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));font-size:1.5rem;font-weight:800}
+header b{display:inline-block;background:var(--zone);border-radius:6px;padding:0 8px;margin-right:2px}
+main{max-width:71rem;margin:auto;padding-block:32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:24px}
+h1{margin:0;text-align:center;font-size:clamp(1.8rem,6vw,2.6rem);font-weight:800;line-height:1.2}
+#zone{background:var(--zone);padding:10px;border-radius:8px}
+.in{border:2px dashed #fff;border-radius:6px;background:var(--zone2);padding:48px 12px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
+#zone.over .in{background:#c98f00}
+.sheets{font-size:3.5rem;line-height:1}
+.add{background:#fff;color:#1a1c20;border-radius:4px;padding:14px 36px;font-weight:800;text-transform:uppercase;cursor:pointer}
+.add input{position:absolute;opacity:0;width:1px;height:1px}
+.add:focus-within{outline:3px solid #1a1c20;outline-offset:3px}
+.in p{margin:0;color:#1a1c20}
+ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;text-align:center}
+ol:empty{display:none}
+li{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;align-content:space-between;border:1px solid var(--line);border-radius:8px;padding:10px}
+li::before{content:attr(data-ext);grid-column:1/-1;justify-self:center;width:54px;height:68px;border-radius:4px 16px 4px 4px;background:var(--zone);font-weight:800;font-size:.85rem;display:grid;place-items:center}
+li span{grid-column:1/-1;min-width:0;overflow-wrap:anywhere;font-size:.9rem}
+button{font:inherit;border:1px solid var(--line);background:#fff;color:var(--fg);border-radius:6px;min-height:40px;cursor:pointer}
+button:disabled{opacity:.35;cursor:default}
+.actions{display:flex;flex-direction:column;gap:12px;max-width:26rem;width:100%;margin:auto;text-align:center}
+.go{background:#1a1c20;color:#fff;border:0;font-weight:800;min-height:52px}
+input[type=text]{font:inherit;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:6px;border:1px solid var(--line);background:#fff;color:var(--fg)}
+#msg{margin:0;min-height:1.6em}
+#msg.err{color:var(--err)}
+.about{display:flex;flex-wrap:wrap;gap:24px 64px;font-size:1.1rem}
+.about>*{flex:1 1 18rem;min-width:0;margin:0}
+.about ul{list-style:none;padding:0;display:flex;flex-direction:column;gap:12px}
+.about li{display:block;border:0;padding:0}
+.about li::before{content:"✓";display:inline-block;width:22px;height:22px;border-radius:50%;background:#0a7d3c;color:#fff;font-size:.8rem;line-height:22px;margin-right:10px}
+</style>
+<header><b>PDF</b>usion</header>
+<main>
+  <h1>Fusionner tes fichiers en un seul PDF</h1>
+  <div id="zone"><div class="in">
+    <div class="sheets" aria-hidden="true">📄🖼️📝</div>
+    <label class="add">Choisir les fichiers<input id="files" type="file" multiple></label>
+    <p>ou déposer les fichiers ici</p>
+  </div></div>
+  <ol id="list" aria-label="Fichiers, dans l'ordre du PDF final"></ol>
+  <div class="actions">
+    <label for="name">Nom du fichier</label>
+    <input id="name" type="text" value="documents">
+    <button id="go" class="go" disabled>Créer mon PDF</button>
+    <button id="save" class="go" hidden>Enregistrer le PDF</button>
+    <p id="msg" role="status">Ajoute au moins un fichier.</p>
+  </div>
+  <div class="about">
+    <p>Mélange PDF, images, documents Word et fichiers texte dans l'ordre que tu veux, puis récupère un seul fichier. Sans compte ni installation.</p>
+    <ul><li>Gratuit</li><li>Tes fichiers restent sur ton appareil</li><li>Sur téléphone et ordinateur</li></ul>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let items = [], result = null, busy = false;
+const inClaude = !!window.claude?.use;
+const dl = inClaude ? window.claude.use("downloads") : null;
+
+function say(t, err){ $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
+function reset(){ result = null; $("save").hidden = true; }
+function render(){
+  $("list").textContent = "";
+  items.forEach((f, i) => {
+    const li = document.createElement("li"), s = document.createElement("span");
+    li.dataset.ext = (f.name.includes(".") ? f.name.split(".").pop() : "?").slice(0,4).toUpperCase();
+    s.textContent = (i + 1) + ". " + f.name; li.append(s);
+    [["←","Avancer",-1,i===0],["→","Reculer",1,i===items.length-1],["✕","Retirer",0,false]].forEach(([t,l,d,off]) => {
+      const b = document.createElement("button");
+      b.textContent = t; b.setAttribute("aria-label", l + " " + f.name); b.disabled = off || busy;
+      b.onclick = () => {
+        if (d) [items[i], items[i+d]] = [items[i+d], items[i]]; else items.splice(i, 1);
+        reset(); render(); say(items.length ? "" : "Ajoute au moins un fichier.");
+      };
+      li.append(b);
+    });
+    $("list").append(li);
+  });
+  $("go").disabled = busy || !items.length;
+  $("files").disabled = busy;
+}
+const kind = f => /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? "pdf"
+  : f.type.startsWith("image/") || /\.(heic|heif|jpe?g|png|webp|gif|bmp)$/i.test(f.name) ? "image"
+  : /\.docx$/i.test(f.name) ? "word"
+  : f.type.startsWith("text/") || /\.(txt|md|csv|log|json)$/i.test(f.name) ? "text" : null;
+function add(list){
+  if (busy) return;
+  const all = [...list], ok = all.filter(kind), no = all.filter(f => !kind(f));
+  items.push(...ok); reset(); render();
+  say(no.length ? "Format non pris en charge : " + no.map(f => f.name).join(", ") + ". Exporte-le d'abord en PDF." : "", !!no.length);
+}
+$("files").onchange = e => { add(e.target.files); e.target.value = ""; };
+const zone = $("zone");
+["dragover","drop"].forEach(t => addEventListener(t, e => e.preventDefault()));
+zone.ondragover = () => zone.classList.add("over");
+zone.ondragleave = () => zone.classList.remove("over");
+zone.ondrop = e => { zone.classList.remove("over"); add(e.dataTransfer.files); };
+
+/* Le texte est dessiné page par page : accents et emojis passent */
+async function addText(out, text){
+  const c = document.createElement("canvas"); c.width = 1240; c.height = 1754;
+  const x = c.getContext("2d"), font = "26px system-ui, sans-serif";
+  x.font = font;
+  const lines = [];
+  for (const para of text.replace(/\r/g,"").replace(/\t/g,"    ").split("\n")) {
+    let line = "";
+    for (const ch of para) {
+      if (x.measureText(line + ch).width > 1040) {
+        const cut = line.lastIndexOf(" ");
+        if (cut > 0) { lines.push(line.slice(0,cut)); line = line.slice(cut+1) + ch; }
+        else { lines.push(line); line = ch; }
+      } else line += ch;
+    }
+    lines.push(line);
+  }
+  for (let i = 0; i < lines.length; i += 42) {
+    x.fillStyle = "#fff"; x.fillRect(0,0,c.width,c.height);
+    x.fillStyle = "#000"; x.font = font;
+    lines.slice(i, i+42).forEach((l, n) => x.fillText(l, 100, 130 + n*37));
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", .9));
+    const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+    out.addPage([595.28,841.89]).drawImage(img, {x:0, y:0, width:595.28, height:841.89});
+  }
+}
+$("name").oninput = reset;
+
+/* Toute image est convertie en JPEG, orientation comprise */
+async function toJpeg(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0,0,c.width,c.height); x.drawImage(img,0,0,c.width,c.height);
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", .85));
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally { URL.revokeObjectURL(url); }
+}
+
+$("go").onclick = async () => {
+  if (!window.PDFLib) return say("Le module PDF n'a pas chargé. Vérifie ta connexion et recharge la page.", true);
+  busy = true; reset(); render(); say("Assemblage en cours…");
+  let current = "";
+  try {
+    const out = await PDFLib.PDFDocument.create();
+    for (const f of items) {
+      current = f.name;
+      const k = kind(f);
+      if (k === "pdf") {
+        const src = await PDFLib.PDFDocument.load(await f.arrayBuffer());
+        (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+      } else if (k === "text") {
+        await addText(out, await f.text());
+      } else if (k === "word") {
+        await addText(out, (await mammoth.extractRawText({arrayBuffer: await f.arrayBuffer()})).value);
+      } else {
+        const img = await out.embedJpg(await toJpeg(f));
+        const land = img.width > img.height;
+        const [w,h] = land ? [841.89,595.28] : [595.28,841.89];
+        const s = Math.min((w-40)/img.width, (h-40)/img.height);
+        out.addPage([w,h]).drawImage(img, {x:(w-img.width*s)/2, y:(h-img.height*s)/2, width:img.width*s, height:img.height*s});
+      }
+    }
+    const bytes = await out.save();
+    const name = ($("name").value.trim().replace(/[\\/:*?"<>|]/g,"-") || "documents").replace(/\.pdf$/i,"") + ".pdf";
+    result = new File([bytes], name, {type:"application/pdf"});
+    $("save").hidden = false;
+    const mo = (bytes.length/1048576).toFixed(1).replace(".",",");
+    say("PDF prêt : " + out.getPageCount() + " page(s), " + mo + " Mo.");
+  } catch (e) {
+    say(/encrypt/i.test(e.message) ? "« " + current + " » est protégé, je ne peux pas l'ajouter." : "Impossible de lire « " + current + " ». Retire-le ou essaie un autre format.", true);
+  }
+  busy = false; render();
+};
+
+$("save").onclick = async () => {
+  try {
+    if (inClaude) {
+      const d = await dl;
+      if (!d) return say("L'enregistrement n'est pas disponible dans cette vue.", true);
+      await d.save({filename: result.name, data: result});
+    } else if (/iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare?.({files:[result]})) {
+      await navigator.share({files:[result]});
+    } else {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(result); a.download = result.name; document.body.append(a); a.click(); a.remove();
+    }
+  } catch (e) {
+    if (e?.name !== "AbortError") say("Le PDF n'a pas été enregistré. Réessaie.", true);
+  }
+};
+</script>
+</body>
+</html>
